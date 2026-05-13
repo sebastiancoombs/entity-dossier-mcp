@@ -54,7 +54,7 @@ function isQuery(s) {
   return typeof s === "string" && s.trim().length >= 2 && s.length < 200;
 }
 
-async function fetchAxis(axis, payload, timeoutMs) {
+async function fetchAxis(axis, payload, timeoutMs, paymentHeader) {
   const start = Date.now();
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -62,7 +62,7 @@ async function fetchAxis(axis, payload, timeoutMs) {
   try {
     const r = await fetch(axis.url, {
       method: "POST",
-      headers: { "content-type": "application/json", "user-agent": "entity-dossier-mcp/0.1.0" },
+      headers: { "content-type": "application/json", ...(paymentHeader ? { "x-payment": paymentHeader } : {}), "user-agent": "entity-dossier-mcp/0.1.0" },
       body: JSON.stringify(axis.body(payload)),
       signal: controller.signal,
     });
@@ -91,7 +91,7 @@ async function fetchAxis(axis, payload, timeoutMs) {
   };
 }
 
-export async function buildEntityDossier({ query, jurisdiction, state, timeoutMs }) {
+export async function buildEntityDossier({ query, jurisdiction, state, timeoutMs, paymentHeader }) {
   if (!isQuery(query)) {
     const e = new Error("`query` is required (entity / company / person name, ≥2 chars)");
     e.status = 400;
@@ -100,7 +100,7 @@ export async function buildEntityDossier({ query, jurisdiction, state, timeoutMs
   const t = Number(timeoutMs) || 8000;
   const payload = { query, jurisdiction, state };
   const t0 = Date.now();
-  const settled = await Promise.allSettled(AXES.map((a) => fetchAxis(a, payload, t)));
+  const settled = await Promise.allSettled(AXES.map((a) => fetchAxis(a, payload, t, paymentHeader)));
   const axes = {};
   let okCount = 0;
   for (const r of settled) {

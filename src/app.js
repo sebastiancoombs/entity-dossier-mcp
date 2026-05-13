@@ -241,7 +241,7 @@ app.post("/v1/entity/dossier", async (c) => {
   try { body = await c.req.json(); } catch { body = {}; }
   const { query, jurisdiction, state } = body || {};
   try {
-    const out = await buildEntityDossier({ query, jurisdiction, state, timeoutMs: UPSTREAM_TIMEOUT_MS });
+    const out = await buildEntityDossier({ query, jurisdiction, state, timeoutMs: UPSTREAM_TIMEOUT_MS, paymentHeader: c.req.header("x-payment") });
     return c.json(out);
   } catch (e) {
     const status = e.status || 500;
@@ -254,7 +254,7 @@ app.post("/v1/entity/dossier_summary", async (c) => {
   try { body = await c.req.json(); } catch { body = {}; }
   const { query, jurisdiction, state } = body || {};
   try {
-    const out = await buildEntityDossierSummary({ query, jurisdiction, state, timeoutMs: UPSTREAM_TIMEOUT_MS });
+    const out = await buildEntityDossierSummary({ query, jurisdiction, state, timeoutMs: UPSTREAM_TIMEOUT_MS, paymentHeader: c.req.header("x-payment") });
     return c.json(out);
   } catch (e) {
     const status = e.status || 500;
