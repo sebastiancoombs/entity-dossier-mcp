@@ -6,37 +6,37 @@ const BASE_USDC = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913";
 
 const TOOLS = [
   {
-    name: "wallet_dossier",
+    name: "entity_dossier",
     description:
-      "Composite EVM wallet dossier — fan-out to 7 wallet-intelligence services in parallel: labels (ENS/OFAC/mixer registries), portfolio_risk (Aave/Compound/UniV3/holdings/GoPlus), defi_health (Morpho/Aerodrome/Pendle/Lido), mev_exposure (sandwich score), approvals_risk (ERC-20/721/1155 unlimited+malicious+unverified), cex_flows (per-CEX flows), funding_trace (multi-hop predecessor walk). Per-axis source_url + ok + latency_ms; fail-soft. Costs $0.75 USDC on Base via x402.",
+      "Cross-vertical entity dossier: fan-out to 6 MT services in parallel (CourtListener + OpenSanctions + FPDS + EDGAR + USPTO + Procure) and return per-axis source_url + ok + latency_ms + data envelope. Fail-soft per axis. Costs $0.75 USDC on Base via x402.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
-      required: ["address"],
+      required: ["query"],
       properties: {
-        address: { type: "string", description: "EVM address (0x… 20 bytes)" },
-        chain: { type: "string", description: "Single-chain axes: ethereum/base/arbitrum/optimism/polygon" },
-        chains: { type: "array", items: { type: "string" }, description: "Multi-chain axes default" },
+        query: { type: "string", description: "Entity / company / person name (≥2 chars)" },
+        jurisdiction: { type: "string", description: "Optional jurisdiction filter (federal, state, etc.)" },
+        state: { type: "string", description: "Optional state filter for state-procurement axis" },
       },
     },
-    _route: "/v1/wallet/dossier",
+    _route: "/v1/entity/dossier",
     _price: "$0.75",
   },
   {
-    name: "wallet_dossier_summary",
+    name: "entity_dossier_summary",
     description:
-      "Plain-English 2-paragraph summary of an EVM wallet dossier — same 7-axis fan-out as wallet_dossier, condensed to one human-readable summary string + counts. Faster, lighter shape, ideal for triage and chat agents. Costs $0.50 USDC on Base via x402.",
+      "Plain-English 1-2 paragraph summary of a cross-vertical entity dossier — same 6-axis fan-out, condensed to one summary string + counts. Faster, lighter shape, ideal for triage and chat agents. Costs $0.50 USDC on Base via x402.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
-      required: ["address"],
+      required: ["query"],
       properties: {
-        address: { type: "string", description: "EVM address (0x… 20 bytes)" },
-        chain: { type: "string", description: "Single-chain axes default" },
-        chains: { type: "array", items: { type: "string" }, description: "Multi-chain axes default" },
+        query: { type: "string", description: "Entity / company / person name (≥2 chars)" },
+        jurisdiction: { type: "string" },
+        state: { type: "string" },
       },
     },
-    _route: "/v1/wallet/dossier_summary",
+    _route: "/v1/entity/dossier_summary",
     _price: "$0.50",
   },
 ];
@@ -90,12 +90,12 @@ async function handleSingle(c, msg) {
       protocolVersion: PROTOCOL_VERSION,
       capabilities: { tools: { listChanged: false } },
       serverInfo: {
-        name: "wallet-intel-meta-mcp",
+        name: "entity-dossier-mcp",
         version: "0.1.0",
-        title: "Wallet Intelligence Meta-Aggregator MCP (x402)",
+        title: "Entity Dossier META MCP (x402)",
       },
       instructions:
-        "Pay-per-call MCP META-aggregator for EVM wallet intelligence. Composes 7 services in parallel into one dossier. Tools require x402 USDC payment on Base. tools/call returns a 402 envelope; settle X-PAYMENT and retry against the REST endpoint.",
+        "Pay-per-call MCP META-aggregator for cross-vertical entity due diligence. Composes 6 services in parallel into one dossier. Tools require x402 USDC payment on Base. tools/call returns a 402 envelope; settle X-PAYMENT and retry against the REST endpoint.",
     });
   }
 
@@ -131,7 +131,7 @@ async function handleSingle(c, msg) {
           text:
             `Payment required: ${tool._price} USDC on Base via x402. ` +
             `Settle the x402 envelope below by signing X-PAYMENT, then POST your arguments to ${origin}${tool._route}. ` +
-            `Repo: https://github.com/sebastiancoombs/wallet-intel-meta-mcp`,
+            `Repo: https://github.com/sebastiancoombs/entity-dossier-mcp`,
         },
         { type: "text", text: JSON.stringify(envelope, null, 2) },
       ],
@@ -176,7 +176,7 @@ export function mcpInfoHandler(c) {
   return c.json({
     transport: "streamable-http",
     protocolVersion: PROTOCOL_VERSION,
-    serverInfo: { name: "wallet-intel-meta-mcp", version: "0.1.0" },
+    serverInfo: { name: "entity-dossier-mcp", version: "0.1.0" },
     tools: TOOLS.map((t) => ({
       name: t.name,
       description: t.description,

@@ -1,105 +1,67 @@
 openapi: 3.1.0
 info:
-  title: Wallet Intelligence Meta-Aggregator MCP (x402)
+  title: Entity Dossier META MCP (x402)
   version: 0.1.0
   description: |
-    Pay-per-call x402 META-aggregator for EVM wallet intelligence.
-    Composes 7 wallet-intelligence services in parallel into one wallet
-    dossier (labels, portfolio risk, DeFi health, MEV exposure, approvals
-    risk, CEX flows, funding trace). Single endpoint, fail-soft per axis.
-    Multichain (ethereum/base/arbitrum/optimism/polygon). Settle USDC on
-    Base via x402. No signup, no API key.
+    Pay-per-call x402 META-aggregator for cross-vertical entity dossiers.
+    Composes 6 already-shipped MT services in parallel: CourtListener
+    (legal), OpenSanctions (compliance), FPDS (civic-federal), EDGAR
+    (financial), USPTO (IP), Procure (civic-state). Single endpoint, fail-
+    soft per axis. Settle USDC on Base via x402. No signup, no API key.
 servers:
-  - url: https://wallet-intel-meta-mcp.mtree.workers.dev
+  - url: https://entity-dossier-mcp.mtree.workers.dev
+x-pricing:
+  - path: /v1/entity/dossier
+    method: POST
+    price: $0.75
+    amount: "0.75"
+    asset: USDC
+    network: base
+  - path: /v1/entity/dossier_summary
+    method: POST
+    price: $0.50
+    amount: "0.50"
+    asset: USDC
+    network: base
 paths:
   /healthz:
     get:
       summary: Service health
-      operationId: healthz
       responses:
-        "200":
-          description: OK
-  /v1/wallet/dossier:
+        "200": { description: OK }
+  /v1/entity/dossier:
     post:
-      summary: Composite EVM wallet dossier (7-axis fan-out)
-      description: |
-        $0.75 USDC on Base via x402. Parallel fan-out to 7 wallet-intelligence
-        services: labels (ENS/OFAC/mixer registries), portfolio_risk
-        (Aave/Compound/UniV3/holdings/GoPlus), defi_health
-        (Morpho/Aerodrome/Pendle/Lido), mev_exposure (sandwich score),
-        approvals_risk (ERC-20/721/1155 unlimited+malicious+unverified),
-        cex_flows (per-CEX flows), funding_trace (multi-hop predecessor walk).
-        Per-axis source_url + ok + latency_ms. Fail-soft: per-axis errors
-        don't fail the dossier.
-      operationId: walletDossier
-      x-x402-price-usd: 0.75
+      summary: Cross-vertical entity dossier (6-axis fan-out)
+      description: Fan-out to 6 MT services and return per-axis envelope + best-effort dossier. $0.75 USDC on Base via x402.
       requestBody:
         required: true
         content:
           application/json:
             schema:
               type: object
-              required: [address]
+              required: [query]
               properties:
-                address:
-                  type: string
-                  description: EVM address (0x… 20 bytes)
-                  example: "0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045"
-                chain:
-                  type: string
-                  description: Single-chain axes default (ethereum/base/arbitrum/optimism/polygon)
-                  example: "ethereum"
-                chains:
-                  type: array
-                  items: { type: string, enum: [ethereum, base, arbitrum, optimism, polygon] }
-                  description: Multi-chain axes default
-                  example: ["ethereum", "base"]
+                query: { type: string, description: "Entity / company / person name (≥2 chars)" }
+                jurisdiction: { type: string }
+                state: { type: string }
       responses:
-        "402":
-          description: Payment required (x402 envelope returned)
-        "200":
-          description: Composite wallet dossier payload
-        "400":
-          description: Invalid address
-  /v1/wallet/dossier_summary:
+        "200": { description: Entity dossier with per-axis ok/latency/source_url. }
+        "402": { description: Payment required (x402 envelope) }
+  /v1/entity/dossier_summary:
     post:
-      summary: Plain-English 2-paragraph wallet summary
-      description: |
-        $0.50 USDC on Base via x402. Same 7-axis fan-out as dossier, condensed
-        to a plain-English 2-paragraph summary string + counts. Faster, lighter
-        shape, ideal for triage and chat agents.
-      operationId: walletDossierSummary
-      x-x402-price-usd: 0.50
+      summary: Plain-English entity-dossier summary
+      description: Same 6-axis fan-out, condensed to one human-readable summary string. $0.50 USDC on Base via x402.
       requestBody:
         required: true
         content:
           application/json:
             schema:
               type: object
-              required: [address]
+              required: [query]
               properties:
-                address:
-                  type: string
-                  description: EVM address (0x… 20 bytes)
-                  example: "0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045"
-                chain:
-                  type: string
-                  example: "ethereum"
-                chains:
-                  type: array
-                  items: { type: string, enum: [ethereum, base, arbitrum, optimism, polygon] }
-                  example: ["ethereum", "base"]
+                query: { type: string }
+                jurisdiction: { type: string }
+                state: { type: string }
       responses:
-        "402":
-          description: Payment required (x402 envelope returned)
-        "200":
-          description: Plain-English summary payload
-        "400":
-          description: Invalid address
-  /mcp:
-    post:
-      summary: MCP Streamable HTTP transport (JSON-RPC 2.0; unpaid catalog discovery)
-      operationId: mcpRpc
-      responses:
-        "200":
-          description: JSON-RPC response
+        "200": { description: Plain-English summary + axis counts. }
+        "402": { description: Payment required (x402 envelope) }

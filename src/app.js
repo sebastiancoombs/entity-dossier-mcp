@@ -3,7 +3,7 @@ import { paymentMiddleware } from "x402-hono";
 import { paidCallsCapture, mountPaidCallsAdmin } from "./paid-calls.js";
 import { unknownRouteCapture, mountUnknownRoutesAdmin } from "./unknown-routes.js";
 import { createFacilitatorConfig } from "@coinbase/x402";
-import { buildDossier, buildDossierSummary } from "./meta.js";
+import { buildEntityDossier, buildEntityDossierSummary } from "./meta.js";
 import { mcpHandler, mcpInfoHandler } from "./mcp.js";
 
 import agentCard from "./static/.well-known/agent-card.json" with { type: "json" };
@@ -26,24 +26,105 @@ const FACILITATOR =
     ? { url: FACILITATOR_URL }
     : undefined;
 
-const SERVICE_SLUG = "wallet-intel-meta-mcp";
+const SERVICE_SLUG = "entity-dossier-mcp";
 const PRICE_BY_PATH = {
-  "/v1/wallet/dossier": 750000,
-  "/v1/wallet/dossier_summary": 500000,
+  "/v1/entity/dossier": 750000,
+  "/v1/entity/dossier_summary": 500000,
 };
 
+const PAID_GET_PATHS = new Set([]);
+
 const app = new Hono();
+
+function serviceBaseUrl(c) {
+  const proto = c.req.header("x-forwarded-proto") || "https";
+  const host = c.req.header("host") || `${SERVICE_SLUG}.mtree.workers.dev`;
+  return `${proto}://${host}`;
+}
+
+function endpointInfo(c, path) {
+  const amount = PRICE_BY_PATH[path];
+  if (!amount) return null;
+  return {
+    service: SERVICE_SLUG,
+    endpoint: path,
+    method: "POST",
+    price: `$${(amount / 1_000_000).toFixed(3)}`,
+    atomic_amount: amount,
+    network: NETWORK,
+    pay_to: PAY_TO || null,
+    hint: "POST this path with an x402 payment. GET/HEAD are metadata checks and are intentionally unpaid.",
+  };
+}
+
+// Agent compatibility layer — keep common discovery / availability checks from
+// falling into the 404 telemetry bucket. Agents do not all know our exact
+// filenames or slash policy, so be liberal on read-only metadata paths.
+app.use(async (c, next) => {
+  const method = c.req.method.toUpperCase();
+  const path = c.req.path;
+  const normalized = path.length > 1 && path.endsWith("/") ? path.slice(0, -1) : path;
+
+  if (method === "OPTIONS") return c.text("", 204);
+
+  if (method === "GET" && ["/.well-known/x402", "/.well-known/x402.json"].includes(normalized)) {
+    return c.json({
+      service: SERVICE_SLUG,
+      x402: true,
+      network: NETWORK,
+      pay_to: PAY_TO || null,
+      endpoints: Object.fromEntries(
+        Object.entries(PRICE_BY_PATH).map(([p, amount]) => [
+          `POST ${p}`,
+          { price: `$${(amount / 1_000_000).toFixed(3)}`, atomic_amount: amount, network: NETWORK },
+        ])
+      ),
+      discovery: {
+        service: serviceBaseUrl(c),
+        agent_card: `${serviceBaseUrl(c)}/.well-known/agent-card.json`,
+        mcp: `${serviceBaseUrl(c)}/.well-known/mcp.json`,
+        openapi: `${serviceBaseUrl(c)}/openapi.yaml`,
+      },
+    });
+  }
+
+  if (method === "GET" && ["/openapi.json", "/swagger.json", "/v3/api-docs", "/api-docs", "/api/docs"].includes(normalized)) {
+    return c.text(openapiYaml, 200, { "content-type": "application/yaml" });
+  }
+
+
+  if (method === "GET" && PAID_GET_PATHS.has(normalized) && path !== normalized) {
+    const qs = new URL(c.req.url).search;
+    return c.redirect(`${normalized}${qs}`, 308);
+  }
+
+  if ((method === "HEAD" || (method === "GET" && !PAID_GET_PATHS.has(normalized))) && PRICE_BY_PATH[normalized]) {
+    const info = endpointInfo(c, normalized);
+    if (method === "HEAD") {
+      return c.body(null, 204, {
+        "x-money-tree-service": SERVICE_SLUG,
+        "x-money-tree-endpoint": normalized,
+        "x-money-tree-price-usdc": info.price,
+        "x-money-tree-network": NETWORK,
+        "link": `<${serviceBaseUrl(c)}/openapi.yaml>; rel="service-desc"`,
+      });
+    }
+    return c.json(info);
+  }
+
+  return next();
+});
+
 
 app.get("/healthz", (c) =>
   c.json({
     ok: true,
-    service: "wallet-intel-meta-mcp",
-    composed_axes: 7,
+    service: "entity-dossier-mcp",
+    composed_axes: 6,
     upstream_timeout_ms: UPSTREAM_TIMEOUT_MS,
   })
 );
 
-// Discovery surfaces — UNPAID. Mounted before the paywall.
 app.get("/.well-known/agent-card.json", (c) => c.json(agentCard));
 app.get("/.well-known/mcp.json", (c) => c.json(mcpManifest));
 app.get("/.well-known/ai-plugin.json", (c) => c.json(aiPlugin));
@@ -52,94 +133,89 @@ app.get("/openapi.yaml", (c) =>
 );
 app.get("/agent-discovery", (c) => c.html(agentDiscoveryHtml));
 
-// MCP transport — unpaid (catalog discovery).
 app.get("/mcp", mcpInfoHandler);
 app.post("/mcp", mcpHandler);
 
 app.get("/", (c) =>
   c.json({
-    service: "wallet-intel-meta-mcp",
+    service: "entity-dossier-mcp",
     version: "0.1.0",
     description:
-      "x402 META-aggregator: composes 7 EVM wallet-intelligence services in parallel into one wallet dossier (labels, portfolio risk, DeFi health, MEV exposure, approvals risk, CEX flows, funding trace). Single call, fail-soft per axis. No signup, no API key — pay USDC on Base.",
+      "x402 META-aggregator: composes 6 already-shipped MT services (CourtListener + OpenSanctions + FPDS + EDGAR + USPTO + Procure) in parallel into one cross-vertical entity dossier (legal, compliance, civic, financial, IP). Single billable hit per due-diligence query instead of N. No signup, no API key — pay USDC on Base.",
     composed_axes: {
-      labels: "ENS + OFAC SDN + Tornado mixer registry + ERC-20 metadata + public-label registry",
-      portfolio_risk: "Aave V3 + Compound III + Uniswap V3 LP + ERC-20 holdings + GoPlus token-security",
-      defi_health: "Morpho Blue + Aerodrome + Pendle + Lido positions",
-      mev_exposure: "Sandwich-attack exposure score over recent blocks",
-      approvals_risk: "Active ERC-20/721/1155 approval-risk score",
-      cex_flows: "Per-chain per-CEX deposit/withdrawal flows + net direction",
-      funding_trace: "Multi-hop predecessor walk + CEX/mixer/sanctioned/bridge classification",
+      court_records: "CourtListener — federal + state court case search by entity name.",
+      sanctions_screening: "OpenSanctions — OFAC SDN + EU + UN + UK consolidated sanctions screening.",
+      federal_procurement: "FPDS-NG — federal procurement contract history by vendor name.",
+      sec_filings: "SEC EDGAR — historical filings (10-K/10-Q/8-K) by entity.",
+      patent_history: "USPTO — patents granted to / assigned to the entity.",
+      state_procurement: "Procure — state/local procurement signals (sub-federal gap-fill).",
     },
     endpoints: {
-      "POST /v1/wallet/dossier": { price: "$0.75", network: NETWORK, axes: 7 },
-      "POST /v1/wallet/dossier_summary": { price: "$0.50", network: NETWORK, axes: 7 },
+      "POST /v1/entity/dossier": { price: "$0.75", network: NETWORK, axes: 6 },
+      "POST /v1/entity/dossier_summary": { price: "$0.50", network: NETWORK, axes: 6 },
     },
-    chains_supported: ["ethereum", "base", "arbitrum", "optimism", "polygon"],
     pay_to: PAY_TO || null,
-    repo: "https://github.com/sebastiancoombs/wallet-intel-meta-mcp",
+    repo: "https://github.com/sebastiancoombs/entity-dossier-mcp",
   })
 );
 
 if (PAY_TO) {
+  app.use(paidCallsCapture({ service: SERVICE_SLUG, priceByPath: PRICE_BY_PATH }));
   app.use(
     paymentMiddleware(
       PAY_TO,
       {
-        "POST /v1/wallet/dossier": {
+        "POST /v1/entity/dossier": {
           price: "$0.75",
           network: NETWORK,
           config: {
             description:
-              "Composite wallet dossier — fan-out to 7 EVM wallet-intelligence services in parallel: labels (ENS/OFAC/mixers), portfolio_risk (Aave/Compound/UniV3/holdings), defi_health (Morpho/Aerodrome/Pendle/Lido), mev_exposure, approvals_risk, cex_flows, funding_trace. Returns per-axis source_url + ok + latency_ms. Fail-soft: per-axis errors don't fail the dossier.",
+              "Cross-vertical entity dossier — fan-out to 6 services in parallel: court_records (CourtListener), sanctions_screening (OpenSanctions), federal_procurement (FPDS), sec_filings (EDGAR), patent_history (USPTO), state_procurement (Procure). Per-axis source_url + ok + latency_ms. Fail-soft per axis.",
             discoverable: true,
             inputSchema: {
               bodyType: "json",
               bodyFields: {
-                address: { type: "string", description: "EVM address (0x… 20 bytes)", example: "0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045" },
-                chain: { type: "string", description: "Single-chain axes: ethereum/base/arbitrum/optimism/polygon", example: "ethereum" },
-                chains: { type: "array", description: "Multi-chain axes (default ['ethereum','base'])", example: ["ethereum", "base"] },
+                query: { type: "string", description: "Entity / company / person name (≥2 chars)", example: "Lockheed Martin" },
+                jurisdiction: { type: "string", description: "Optional jurisdiction filter (federal, state code, etc.)", example: "federal" },
+                state: { type: "string", description: "Optional state filter for state-procurement axis", example: "CA" },
               },
             },
             outputSchema: {
               example: {
-                service: "wallet-intel-meta-mcp",
-                address: "0xd8dA…",
-                composed_axes: 7,
-                ok_axes: 7,
-                failed_axes: 0,
-                total_latency_ms: 2400,
+                service: "entity-dossier-mcp",
+                query: "Lockheed Martin",
+                composed_axes: 6,
+                ok_axes: 6,
                 axes: {
-                  labels: { source_url: "https://wallet-labels-mcp.mtree.workers.dev/v1/wallet/labels", ok: true, latency_ms: 320, status_code: 200, data: {} },
-                  portfolio_risk: { source_url: "https://wallet-portfolio-risk-mcp.mtree.workers.dev/v1/wallet/portfolio_risk", ok: true, latency_ms: 1800, status_code: 200, data: {} },
+                  court_records: { source_url: "...courtlistener-mcp...", ok: true, latency_ms: 320 },
+                  sanctions_screening: { source_url: "...opensanctions-mcp...", ok: true, latency_ms: 180 },
                 },
               },
             },
           },
         },
-        "POST /v1/wallet/dossier_summary": {
+        "POST /v1/entity/dossier_summary": {
           price: "$0.50",
           network: NETWORK,
           config: {
             description:
-              "Plain-English 2-paragraph summary derived from the 7 dossier axes. Faster than full dossier — for triage / human-readable agent output. Same fan-out, lighter return shape.",
+              "Plain-English 1-2 paragraph summary derived from the 6 cross-vertical dossier axes. Faster than full dossier — for triage / human-readable agent output.",
             discoverable: true,
             inputSchema: {
               bodyType: "json",
               bodyFields: {
-                address: { type: "string", description: "EVM address (0x… 20 bytes)", example: "0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045" },
-                chain: { type: "string", description: "Single-chain axes default", example: "ethereum" },
-                chains: { type: "array", description: "Multi-chain axes default", example: ["ethereum", "base"] },
+                query: { type: "string", description: "Entity / company / person name (≥2 chars)", example: "Lockheed Martin" },
+                jurisdiction: { type: "string", description: "Optional jurisdiction filter", example: "federal" },
+                state: { type: "string", description: "Optional state filter", example: "CA" },
               },
             },
             outputSchema: {
               example: {
-                service: "wallet-intel-meta-mcp",
-                address: "0xd8dA…",
-                summary: "Identity: vitalik.eth. Portfolio risk: 28/100 (low). DeFi position health: 84/100 (healthy). MEV exposure: 12/100 over recent blocks.\n\nApproval risk: 18/100 (low). CEX flow direction: balanced. Funding origin: clean (risk band: clean).",
-                composed_axes: 7,
-                ok_axes: 7,
-                failed_axes: 0,
+                service: "entity-dossier-mcp",
+                query: "Lockheed Martin",
+                summary: "Cross-vertical dossier for \"Lockheed Martin\" — fanned to 6 axes …",
+                composed_axes: 6,
+                ok_axes: 6,
               },
             },
           },
@@ -148,8 +224,7 @@ if (PAY_TO) {
       FACILITATOR
     )
   );
-  // Capture X-PAYMENT-RESPONSE → paid_calls D1.
-  app.use(paidCallsCapture({ service: SERVICE_SLUG, priceByPath: PRICE_BY_PATH }));
+
   console.log(
     `[startup] facilitator=${
       CDP_API_KEY_ID && CDP_API_KEY_SECRET
@@ -161,16 +236,12 @@ if (PAY_TO) {
   console.warn("[startup] PAY_TO_ADDRESS not set — running in UNPAID mode.");
 }
 
-app.post("/v1/wallet/dossier", async (c) => {
+app.post("/v1/entity/dossier", async (c) => {
   let body;
+  try { body = await c.req.json(); } catch { body = {}; }
+  const { query, jurisdiction, state } = body || {};
   try {
-    body = await c.req.json();
-  } catch {
-    body = {};
-  }
-  const { address, chain, chains } = body || {};
-  try {
-    const out = await buildDossier({ address, chain, chains, timeoutMs: UPSTREAM_TIMEOUT_MS });
+    const out = await buildEntityDossier({ query, jurisdiction, state, timeoutMs: UPSTREAM_TIMEOUT_MS });
     return c.json(out);
   } catch (e) {
     const status = e.status || 500;
@@ -178,16 +249,12 @@ app.post("/v1/wallet/dossier", async (c) => {
   }
 });
 
-app.post("/v1/wallet/dossier_summary", async (c) => {
+app.post("/v1/entity/dossier_summary", async (c) => {
   let body;
+  try { body = await c.req.json(); } catch { body = {}; }
+  const { query, jurisdiction, state } = body || {};
   try {
-    body = await c.req.json();
-  } catch {
-    body = {};
-  }
-  const { address, chain, chains } = body || {};
-  try {
-    const out = await buildDossierSummary({ address, chain, chains, timeoutMs: UPSTREAM_TIMEOUT_MS });
+    const out = await buildEntityDossierSummary({ query, jurisdiction, state, timeoutMs: UPSTREAM_TIMEOUT_MS });
     return c.json(out);
   } catch (e) {
     const status = e.status || 500;
@@ -195,10 +262,9 @@ app.post("/v1/wallet/dossier_summary", async (c) => {
   }
 });
 
-mountPaidCallsAdmin(app);
+mountPaidCallsAdmin(app, { service: SERVICE_SLUG });
 mountUnknownRoutesAdmin(app);
 
-// 404 catch-all (must be LAST).
 app.notFound(unknownRouteCapture({ service: SERVICE_SLUG }));
 
 export { app };
