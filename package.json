@@ -11,8 +11,12 @@
     "wrangler:dry-run": "wrangler deploy --dry-run --outdir=.wrangler-dryrun"
   },
   "dependencies": {
-    "@coinbase/x402": "^2.1.0",
-    "hono": "^4.6.0",
-    "x402-hono": "^1.2.0"
+    "@coinbase/x402": "latest",
+    "@x402/core": "^2.12.0",
+    "@x402/evm": "^2.12.0",
+    "@x402/extensions": "^2.12.0",
+    "@x402/fetch": "^2.12.0",
+    "@x402/hono": "^2.12.0",
+    "hono": "^4.6.0"
   }
 }

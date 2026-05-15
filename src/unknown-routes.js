@@ -19,6 +19,7 @@ const SKIP_PATTERNS = [
   /^\/\.env/,
   /^\/wp-/,
   /^\/admin\b/i,
+  /^\/v1\/admin\b/i,
   /^\/etc\/passwd/i,
   /^\/cgi-bin/i,
 ];
@@ -48,6 +49,9 @@ export function unknownRouteCapture({ service }) {
       }
     }
     const ua = c.req.header("user-agent") || "";
+    if (/^(money-tree|openclaw)/i.test(ua)) {
+      return c.text("not_found", 404);
+    }
     const origin = c.req.header("origin") || c.req.header("referer") || "";
     const cfCountry = c.req.header("cf-ipcountry") || "";
     const reqId = c.req.header("cf-ray") || "";
